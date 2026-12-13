@@ -34,6 +34,10 @@
             lcm.protection_level = 200
         end
     end
+    #sensitivity run "minimum_protection": floodplains with more than 30 people per km² that the table leaves unprotected get a 1-in-10-year standard
+    if SENSITIVITY_RUN == "minimum_protection" && lcm.protection_level == 0 && local_popdens > 30
+        lcm.protection_level = 10
+    end
 
     lcm.data.dike_base = dike_base_position!(lcm) #apply dike base positioning rule
 

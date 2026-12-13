@@ -1,14 +1,5 @@
-# Categorical choropleth: which service contributes the largest share of
-# CUMULATIVE 2020-2100 wetland value in each country?
-#
-# Companion to 07_dominant_service_map.jl, which does the same on present-day
-# (2020) values. Three maps are produced: undiscounted, and at 1% and 3%
-# discount rates, so the reader can see whether the dominant service is robust
-# to the discounting choice.
-#
-# Integration follows the convention stated in the SI: the undiscounted total
-# is trapezoidal between model years; discounted totals interpolate annual
-# values between model years and then weight them by (1+r)^-(t-2020).
+# Map of the service with the largest share of cumulative 2020-2100 value in each country, undiscounted
+# and at 1% and 3% (annual values are interpolated between model years before discounting).
 
 include("helpers.jl")
 using CairoMakie, GeoMakie, NaturalEarth

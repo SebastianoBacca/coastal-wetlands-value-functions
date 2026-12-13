@@ -1,10 +1,15 @@
-##ATTENUATION COEFFICIENTS (Vafeidis et al. 2019) [m per km of wetland width]
-const ATT_SM_LOW = 0.10;
-const ATT_MG_LOW = 0.25;
+#sensitivity run, one assumption changed at a time (see RESTCOAST_assessment_run_D2_4.jl), "none" is the main analysis
+const SENSITIVITY_RUN = get(ENV, "RESTCOAST_SENSITIVITY", "none")
+##ATTENUATION COEFFICIENTS (Vafeidis et al. 2019) m per km of wetland width
+#"attenuation_observed": the low rates are set to 0.07, the middle of the surge gradients observed by Krauss et al. (2009)
+const ATT_SM_LOW = SENSITIVITY_RUN == "attenuation_observed" ? 0.07 : 0.10;
+const ATT_MG_LOW = SENSITIVITY_RUN == "attenuation_observed" ? 0.07 : 0.25;
 const ATT_SM_MED = 0.20;
 const ATT_MG_MED = 0.50;
 const ATT_SM_HIGH = 0.26;
 const ATT_MG_HIGH = 0.70;
+##DEPTH-DAMAGE FUNCTION OF ASSETS d/(d+h): water depth h [m] at which half of the assets are damaged
+const ASSET_HALF_DAMAGE_DEPTH = SENSITIVITY_RUN == "damage_depth_0p5" ? 0.5 : SENSITIVITY_RUN == "damage_depth_2" ? 2.0 : 1.0
 ## exposure
 my_exposure(e::Real) = function (lcm::LocalCoastalImpactModel)
   return exposure(lcm, e + lcm.data.rslr)
@@ -60,7 +65,7 @@ my_expected_damage_bathtub(conf::DIVA_configuration_classic=DIVA_configuration_c
     return [0.0, 0.0]
   else
     lcm.surge_model = GeneralizedPareto(lcm.surge_model.μ, lcm.surge_model.σ, lcm.surge_model.ξ)
-    return expected_damage(lcm, [:population, :assets], [StandardDDF(0.0), StandardDDF(1.0)]; rtol=conf.exdam_rtol)
+    return expected_damage(lcm, [:population, :assets], [StandardDDF(0.0), StandardDDF(ASSET_HALF_DAMAGE_DEPTH)]; rtol=conf.exdam_rtol)
   end
 end
 #
@@ -232,7 +237,7 @@ function compute_damages_with_attenuation(lcm::LocalCoastalImpactModel, sm_coeff
 
   # No wetlands: no attenuation, return unattenuated damages directly
   if lcm.data.wetlands_area == 0.0
-    return expected_damage(lcm, [:population, :assets], [StandardDDF(0.0), StandardDDF(1.0)]; rtol=conf.exdam_rtol)
+    return expected_damage(lcm, [:population, :assets], [StandardDDF(0.0), StandardDDF(ASSET_HALF_DAMAGE_DEPTH)]; rtol=conf.exdam_rtol)
   end
 
   # Reduce surge µ by wetland attenuation height at given coefficients
@@ -240,7 +245,7 @@ function compute_damages_with_attenuation(lcm::LocalCoastalImpactModel, sm_coeff
   lcm_att = deepcopy(lcm)
   lcm_att.surge_model = GeneralizedPareto(max(0.0, lcm.surge_model.µ - att_height), lcm.surge_model.σ, lcm.surge_model.ξ)
 
-  return expected_damage(lcm_att, [:population, :assets], [StandardDDF(0.0), StandardDDF(1.0)]; rtol=conf.exdam_rtol)
+  return expected_damage(lcm_att, [:population, :assets], [StandardDDF(0.0), StandardDDF(ASSET_HALF_DAMAGE_DEPTH)]; rtol=conf.exdam_rtol)
 end
 
 # Store functions — one per level, write into the corresponding struct fields
@@ -314,6 +319,89 @@ end
 #global wrapper AD
 function compute_avoided_damages(global_model)
   apply_accumulate_store_multithread(global_model, extract_avoided_damages, (a, b) -> (a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4], a[5] + b[5], a[6] + b[6]), avoided_damages_store, "GADM1")
+end
+
+# AVOIDED DAMAGES BY WETLAND TYPE
+"""
+    avoided_damages_by_wetland_type(lcm) ==> (mangrove_avoided, saltmarsh_avoided)
+
+Splits the avoided damages (medium attenuation) of a floodplain between mangroves and saltmarshes,
+in proportion to their contribution to the attenuation height (see compute_attenuation_height).
+"""
+function avoided_damages_by_wetland_type(lcm::LocalCoastalImpactModel)
+  mangrove_att = lcm.data.wetlands_width * lcm.data.frac_mangroves * ATT_MG_MED
+  saltmarsh_att = lcm.data.wetlands_width * lcm.data.frac_saltmarshes * ATT_SM_MED
+  att_height = mangrove_att + saltmarsh_att
+  att_height > 0.0 || return (0.0, 0.0)
+  avoided = lcm.data.expected_annual_damages_avoided_med
+  return (avoided * mangrove_att / att_height, avoided * saltmarsh_att / att_height)
+end
+
+"""
+    collect_additional_country_outputs(global_model, metadata) ==> DataFrame
+
+Country values that are not fields of the model data, written to a separate CSV:
+- avoided damages (medium attenuation) attributed to mangroves and saltmarshes
+- avoided damages (medium attenuation) of the FP units protected by dikes (protection level > 0), for the comparison with the replacement cost
+- income per person relative to 2020 as used by the recreation function (recreation-weighted mean over the FP units;
+  the SSP growth factors are applied by country, so all FP units of a country share the same value)
+metadata = [time, ssp, rcp, quantile, adaptation, migration, wetland_scenario]
+"""
+function collect_additional_country_outputs(global_model, metadata)
+  rows = []
+  for (country_id, country) in global_model.children
+    mangrove_avoided = 0.0
+    saltmarsh_avoided = 0.0
+    protected_avoided = 0.0
+    recreation = 0.0
+    recreation_income_growth = 0.0
+    for (_, gadm1) in country.children
+      for (_, unit) in gadm1.children
+        for (_, lcm) in unit.children
+          isa(lcm, LocalCoastalImpactModel) || continue
+          lcm.data.type == "FP" || continue
+          res = avoided_damages_by_wetland_type(lcm)
+          mangrove_avoided += res[1]
+          saltmarsh_avoided += res[2]
+          if lcm.protection_level > 0
+            protected_avoided += lcm.data.expected_annual_damages_avoided_med
+          end
+          gdp_pc_2020 = get(RECREATION_BASELINE, Int(lcm.id), (0.0, 0.0))[2]
+          if gdp_pc_2020 > 0.0
+            recreation += lcm.data.ecotourism_benefit
+            recreation_income_growth += lcm.data.ecotourism_benefit * lcm.data.recreation_gdp_pc / gdp_pc_2020
+          end
+        end
+      end
+    end
+    push!(rows, (locationid=country_id, time=metadata[1], ssp=metadata[2], rcp=metadata[3], quantile=metadata[4], adaptation=metadata[5], migration=metadata[6], wetland_scenario=metadata[7], mangrove_expected_annual_damages_avoided_med=mangrove_avoided, saltmarsh_expected_annual_damages_avoided_med=saltmarsh_avoided, protected_expected_annual_damages_avoided_med=protected_avoided, recreation_income_growth_factor=(recreation > 0.0 ? recreation_income_growth / recreation : 1.0)))
+  end
+  return DataFrame(rows)
+end
+
+"""
+    collect_floodplain_table(global_model) ==> DataFrame
+
+One row per FP unit, written once for the base year to a separate CSV:
+coastline length, population density in the 1-in-100-year floodplain in 2020 (WETLAND_POPDENS_2020), protection level,
+wetland areas, expected annual damages, avoided damages and replacement cost (medium attenuation).
+Used for the statistics on protected and unprotected coasts and for the wetland area below the density thresholds
+of the accommodation scenarios.
+"""
+function collect_floodplain_table(global_model)
+  rows = []
+  for (country_id, country) in global_model.children
+    for (_, gadm1) in country.children
+      for (_, unit) in gadm1.children
+        for (_, lcm) in unit.children
+          isa(lcm, LocalCoastalImpactModel) || continue
+          lcm.data.type == "FP" || continue
+          push!(rows, (fpid=lcm.id, locationid=country_id, coast_length=lcm.data.coast_length, population_density_2020=WETLAND_POPDENS_2020[Int(lcm.id)], protection_level=lcm.protection_level, saltmarshes_area=lcm.data.saltmarshes_area, mangroves_area=lcm.data.mangroves_area, expected_annual_damages=lcm.data.expected_annual_damages, expected_annual_damages_avoided_med=lcm.data.expected_annual_damages_avoided_med, RC_med=lcm.data.RC_med))
+        end
+      end
+    end
+  end
+  return DataFrame(rows)
 end
 
 #Function to find Lowest Elevation With Exposure (LEWE)

@@ -1,16 +1,16 @@
 using Pkg
 
 #Pkg.activate("../../../../../diva_library") #workstation path 
-Pkg.activate("C:/Users/sebas/DIVA/diva_library") #windows
-#Pkg.activate("/Users/sebapp/Documents/DIVA/diva_library") #mac
+#Pkg.activate("C:/Users/sebas/DIVA/diva_library") #windows
+Pkg.activate("/Users/sebapp/Documents/DIVA/diva_library") #mac
 
 # Installs missing dependencies
 Pkg.instantiate()
 
 # Includes DIVACoast.jl module
 #include("../../../../../diva_library/src/DIVACoast.jl") #workstation path 
-include("C:/Users/sebas/DIVA/diva_library/src/DIVACoast.jl") #windows
-#include("/Users/sebapp/Documents/DIVA/diva_library/src/DIVACoast.jl") #mac
+#include("C:/Users/sebas/DIVA/diva_library/src/DIVACoast.jl") #windows
+include("/Users/sebapp/Documents/DIVA/diva_library/src/DIVACoast.jl") #mac
 
 using .DIVACoast
 
@@ -29,7 +29,21 @@ using JLD2
 
 cd(@__DIR__)
 
-global_logger(DIVALogger("$(ENV["DIVA_DATA"])/output/RESTCOAST_runs/01_paper_coastal_wetlands_valuation/restcoast_runs.log"))
+#additional runs, selected with environment variables (not set: main analysis, the nine uniform runs)
+#RESTCOAST_WETLAND_ALLOCATION = "density": density-constrained allocation of the wetland-area change (see WETLAND_ALLOCATION), nine runs
+#RESTCOAST_SENSITIVITY: one assumption changed at a time, SSP2-4.5 with medium accommodation only
+#  "slr_q17", "slr_q83": 17th and 83rd percentile of sea-level rise
+#  "damage_depth_0p5", "damage_depth_2": water depth of half damage 0.5 m and 2 m (see ASSET_HALF_DAMAGE_DEPTH)
+#  "attenuation_observed": low attenuation rates at observed surge gradients (see ATT_SM_LOW), read from the "_low" outputs
+#  "minimum_protection": unprotected floodplains with more than 30 people per km² get a 1-in-10-year standard (see my_initial_protection_table)
+wetland_allocation = get(ENV, "RESTCOAST_WETLAND_ALLOCATION", "uniform")
+sensitivity_run = get(ENV, "RESTCOAST_SENSITIVITY", "none")
+wetland_allocation in ("uniform", "density") || error("unknown RESTCOAST_WETLAND_ALLOCATION: $wetland_allocation")
+sensitivity_run in ("none", "slr_q17", "slr_q83", "damage_depth_0p5", "damage_depth_2", "attenuation_observed", "minimum_protection") || error("unknown RESTCOAST_SENSITIVITY: $sensitivity_run")
+#every additional run writes its own log and output files
+output_suffix = (wetland_allocation == "density" ? "_density" : "") * (sensitivity_run == "none" ? "" : "_" * sensitivity_run)
+
+global_logger(DIVALogger("$(ENV["DIVA_DATA"])/output/RESTCOAST_runs/01_paper_coastal_wetlands_valuation/restcoast_runs$(output_suffix).log"))
 
 
 const MODEL_CACHE_PATH = "$(ENV["DIVA_DATA"])/project_data/RESTCOAST/model_construction/01_paper_wetland_valuation/RESTCOAST_global_model_recreation_meta.jld2"
@@ -65,6 +79,7 @@ end
 include("RESTCOAST_assessment_functions_wetland_projections.jl")
 include("RESTCOAST_assessment_functions.jl")
 include("RESTCOAST_assessment_function_adaptation.jl")
+WETLAND_ALLOCATION[] = wetland_allocation
 
 adjust_initial_population(country_pop, population_scenario, 2015, 2020)
 
@@ -105,7 +120,13 @@ mtlock = ReentrantLock()
 apply_multithread(global_model, local_compress(mtlock), "GADM1")
 
 run_number = 0
-for scenario_combination in [("126", "SSP1", "medium", 0.5), ("245", "SSP2", "medium", 0.5), ("585", "SSP5", "medium", 0.5)]
+scenario_combinations = [("126", "SSP1", "medium", 0.5), ("245", "SSP2", "medium", 0.5), ("585", "SSP5", "medium", 0.5)]
+wetland_scenarios = [(5, "low"), (20, "medium"), (300, "high")]
+if sensitivity_run != "none"
+  scenario_combinations = [("245", "SSP2", "medium", sensitivity_run == "slr_q17" ? 0.17f0 : sensitivity_run == "slr_q83" ? 0.83f0 : 0.5)]
+  wetland_scenarios = [(20, "medium")]
+end
+for scenario_combination in scenario_combinations
   rcp = scenario_combination[1]
   ssp = scenario_combination[2]
   conf = scenario_combination[3]
@@ -120,7 +141,7 @@ for scenario_combination in [("126", "SSP1", "medium", 0.5), ("245", "SSP2", "me
       @info "starting adaptation scenario - RCP: $rcp  SSP: $ssp conf: $conf quantile: $quant adaptation: $ada migration: $migr"
       println("RCP: $rcp, SSP: $ssp, conf: $conf, quantile: $quant, Adaptation: $ada, Migration: $migr")
       @info "start computations"
-      for wetland_scen in [(5, "low"), (20, "medium"), (300, "high")]
+      for wetland_scen in wetland_scenarios
         wetland_pop = wetland_scen[1]
         wetland_label = wetland_scen[2]
         global run_number += 1
@@ -140,6 +161,8 @@ for scenario_combination in [("126", "SSP1", "medium", 0.5), ("245", "SSP2", "me
           socio_economic_development(global_model_for_run, population_scenario, gdp_scenario, ssp, prev_time, time)
           if (time == 2020)
             @info "initial protection (baseline year)"
+            #2020 population density per floodplain, used to allocate the wetland-area change (see WETLAND_ALLOCATION)
+            record_floodplain_population_density!(global_model_for_run)
             initial_protection(global_model_for_run, dike_cost)
           else
             @info "wetland change and adaptation"
@@ -160,8 +183,14 @@ for scenario_combination in [("126", "SSP1", "medium", 0.5), ("245", "SSP2", "me
           standardize_output!(output, [:locationid, :ssp, :rcp, :quantile, :adaptation, :migration, :wetland_scenario, :time])
           @info "    writing CSV outputs for time=$time"
           for (level, data) in output
-            CSV.write("$(ENV["DIVA_DATA"])/output/RESTCOAST_runs/01_paper_coastal_wetlands_valuation/RESTCOAST_" * level * ".csv", data, append=!(run_number == 1 && time == 2020))
+            CSV.write("$(ENV["DIVA_DATA"])/output/RESTCOAST_runs/01_paper_coastal_wetlands_valuation/RESTCOAST_" * level * output_suffix * ".csv", data, append=!(run_number == 1 && time == 2020))
             empty!(data)
+          end
+          #additional country outputs: avoided damages by wetland type, income growth used by the recreation function
+          CSV.write("$(ENV["DIVA_DATA"])/output/RESTCOAST_runs/01_paper_coastal_wetlands_valuation/RESTCOAST_COUNTRY_additional$(output_suffix).csv", collect_additional_country_outputs(global_model_for_run, [time, ssp, rcp, quant, ada, migr, wetland_label]), append=!(run_number == 1 && time == 2020))
+          #floodplain table of the base year: coastline, population density, protection and avoided damages of every FP unit
+          if (run_number == 1 && time == 2020)
+            CSV.write("$(ENV["DIVA_DATA"])/output/RESTCOAST_runs/01_paper_coastal_wetlands_valuation/RESTCOAST_FLOODPLAIN$(output_suffix).csv", collect_floodplain_table(global_model_for_run))
           end
           @info "finished timestep $time"
         end # time loop

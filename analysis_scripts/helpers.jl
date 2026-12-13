@@ -4,14 +4,7 @@
 using CSV, DataFrames, Statistics, CairoMakie
 
 # -----------------------------------------------------------------------------
-# Figure style
-#
-# One colour per service, applied consistently in every figure and legend:
-#   flood protection = blue, blue carbon = green, recreation = orange.
-# Hues come from the Okabe-Ito qualitative palette, which is colour-blind safe.
-# The sequential map scales are the matching ColorBrewer ramps, also
-# colour-blind safe, truncated at the pale end so that low-value countries stay
-# visible against the white country borders.
+# Figure style: one colour per service (Okabe-Ito) and matching sequential ramps for the maps
 # -----------------------------------------------------------------------------
 
 const SERVICE_COLOR = Dict(
@@ -26,9 +19,7 @@ const SERVICE_CMAP_BASE = Dict(
 )
 
 """
-    service_colormap(key; lo=0.18)
-
-Sequential colour-blind-safe ramp for a service, truncated at the pale end.
+Sequential colour ramp of a service, truncated at the pale end.
 """
 function service_colormap(key::Symbol; lo::Real = 0.18)
     cols = Makie.to_colormap(get(SERVICE_CMAP_BASE, key, :viridis))
@@ -47,12 +38,7 @@ set_theme!(Theme(
 ))
 
 # -----------------------------------------------------------------------------
-# Service definitions
-#
-# Each Service maps to a (central, low, high) triple of column names in the
-# country/global CSV. The low/high columns capture the service's own
-# methodological sensitivity axis — attenuation rate for AD/RC, SCC for blue
-# carbon, 90% prediction interval for recreation.
+# Service definitions: (central, low, high) column names of each service
 # -----------------------------------------------------------------------------
 
 struct Service
@@ -98,13 +84,7 @@ const WETLAND_LABELS = Dict(
 )
 
 # -----------------------------------------------------------------------------
-# Main-text scenario scope
-#
-# Main text restricts to:
-#   - median SLR quantile (0.5)
-#   - single adaptation policy ("Constant flood protection standards")
-#   - migration = true  (exclude the migration-off runs)
-#   - all three RCPs × all three wetland (accommodation) scenarios
+# Main-text scenario scope: median sea level, constant protection standards, migration on
 # -----------------------------------------------------------------------------
 
 const MAIN_TEXT_QUANTILE   = 0.5
@@ -112,10 +92,7 @@ const MAIN_TEXT_ADAPTATION = "Constant flood protection standards"
 const MAIN_TEXT_MIGRATION  = true
 
 """
-    filter_main_text(df; year=nothing)
-
-Restrict to the main-text scenario scope (median SLR, one adaptation policy,
-migration = true). If `year` is given, also restrict to that single timestep.
+Restrict to the main-text scenario scope and, if `year` is given, to that time step.
 """
 function filter_main_text(df::DataFrame; year::Union{Nothing,Int}=nothing)
     out = filter(:quantile   => ==(MAIN_TEXT_QUANTILE),   df)
@@ -133,9 +110,7 @@ end
 const COUNTRY_COL = :locationid
 
 """
-Reference scenario for the §3.2 headline present-day numbers.
-RCP is stored as a String in the CSV ("126", "245", "585") because the run
-script passes rcp as a string through the scenario tuple.
+Reference scenario. RCP is stored as a String in the CSV.
 """
 const REF_RCP     = 245      # SSP2–4.5  (Int64, matches CSV storage type)
 const REF_WETLAND = "medium"   # central accommodation scenario
@@ -166,29 +141,33 @@ const DATA_DIR = normpath(joinpath(@__DIR__, "..", "..", "data", "model_output")
 "Figures, tables and numerical exports. Only scripts live in the code tree."
 const OUTPUT_DIR = normpath(joinpath(@__DIR__, "..", "..", "data", "outputs", "analysis"))
 
+"""
+Annual real growth of the social cost of carbon after 2020. The model output holds blue carbon at
+constant 2020 prices; `load_data` applies `(1 + SCC_GROWTH)^(time - 2020)`.
+"""
+const SCC_GROWTH = 0.02
+
+"Blue-carbon value fields of the country file (all carbon-price levels and bounds)."
+is_blue_carbon_field(col) = occursin("bc_scc", col) || occursin("blue_carbon", col)
+
 function load_data(name)
     path = joinpath(DATA_DIR, name)
     isfile(path) || error("missing input: $path\n  see README, section Data")
-    return CSV.read(path, DataFrame)
+    df = CSV.read(path, DataFrame)
+    for col in names(df)
+        is_blue_carbon_field(col) || continue
+        df[!, col] = df[!, col] .* (1 + SCC_GROWTH) .^ (df.time .- 2020)
+    end
+    return df
 end
 
 """
-    safe_value(v)
-
-Coerce missing/NaN to 0.0. Used in pointwise summations where a single bad
-row should not poison the aggregate.
+Coerce missing/NaN to 0.0.
 """
 safe_value(v) = (ismissing(v) || isnan(v)) ? 0.0 : Float64(v)
 
 """
-    interp_yearly(years, values) -> (yrs, vals)
-
-Linear interpolation from a sparse (e.g., 5-year) time series to yearly
-resolution. Endpoints are held constant outside the input range.
-The model reports annual values at 5-year steps; the value at year T
-represents the annual rate for the period ending T. Interpolating between
-points produces smooth visual trajectories without altering the underlying
-annual quantities.
+Linear interpolation of a five-year series to yearly resolution.
 """
 function interp_yearly(years::AbstractVector{<:Integer}, values::AbstractVector{<:Real})
     @assert length(years) == length(values)

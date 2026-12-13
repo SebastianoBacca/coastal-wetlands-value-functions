@@ -1,10 +1,5 @@
-# §3.4 — Country rankings and the load-bearing non-concordance evidence.
-# Outputs:
-#   - top_countries_by_service.csv : top-15 per service (for SI tables)
-#   - country_rank_concordance.pdf : pairwise rank scatter with Pearson ρ
-#                                    on rank values (≈ Spearman correlation)
-#   - rank_discordance.csv         : countries ranked by largest rank gap
-#                                    across services (narrative material)
+# Country rankings: top countries per service, rank concordance across services and the share of
+# value that moves between countries from 2020 to the cumulative account.
 
 include("helpers.jl")
 using CairoMakie
@@ -95,4 +90,33 @@ let
     println("Top-10 most discordant countries (largest rank gap across services):")
     show(first(discord, 10); allcols = true)
     println()
+
+    # ---- Shift of country shares, 2020 to the cumulative account -----------
+    # Share of a service's value that moves between countries: half the sum of
+    # the absolute changes in country shares (reference scenario, flows only).
+    all_years = filter_main_text(load_data("country_2020PPP.csv"))
+    all_years = filter([:rcp, :wetland_scenario] =>
+                       (r, w) -> r == REF_RCP && w == REF_WETLAND, all_years)
+    sort!(all_years, [COUNTRY_COL, :time])
+    trapezoid(years, values) = sum(diff(years) .* (values[1:end-1] .+ values[2:end]) ./ 2)
+
+    shift_tables = DataFrame[]
+    for s in filter(s -> s.key != :rc, SERVICES)
+        by_country = combine(groupby(all_years, COUNTRY_COL)) do g
+            values = safe_value.(g[!, s.central])
+            (value_2020 = values[1], value_cumulative = trapezoid(Float64.(g.time), values))
+        end
+        rename!(by_country, COUNTRY_COL => :country)
+        by_country.share_2020_percent = 100 .* by_country.value_2020 ./ sum(by_country.value_2020)
+        by_country.share_cumulative_percent = 100 .* by_country.value_cumulative ./ sum(by_country.value_cumulative)
+        by_country.service .= String(s.key)
+        by_country.service_shift_percent .= sum(abs.(by_country.share_cumulative_percent .-
+                                                    by_country.share_2020_percent)) / 2
+        push!(shift_tables, by_country[:, [:service, :country, :share_2020_percent,
+                                           :share_cumulative_percent, :service_shift_percent]])
+        println("Value moving between countries, $(s.label): ",
+                round(by_country.service_shift_percent[1]; digits = 1), "%")
+    end
+    CSV.write(joinpath(outdir, "country_share_shift.csv"), vcat(shift_tables...))
+    println("Wrote results/country_share_shift.csv")
 end

@@ -1,9 +1,5 @@
-# Categorical choropleth: which service contributes the largest share of
-# total wetland value in each country?
-#
-# AD and RC are alternative valuations of the same service (flood protection),
-# so each map uses *one* of them as the FP measure. Two parallel maps are
-# produced — one AD-based, one RC-based — so the reader can see both methods.
+# Map of the service with the largest share of value in each country in 2020, once with avoided damage
+# and once with replacement cost as the flood protection measure.
 
 include("helpers.jl")
 using CairoMakie, GeoMakie, NaturalEarth

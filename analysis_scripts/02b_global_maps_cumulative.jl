@@ -1,9 +1,4 @@
-# Country choropleth maps of CUMULATIVE 2020-2100 undiscounted value, one per
-# service. Companion to 02_global_maps.jl, which does the same on present-day
-# (2020) annual flows.
-#
-# Cumulation is trapezoidal between model years, matching the convention used
-# for the headline cumulative totals in the SI.
+# Country maps of cumulative 2020-2100 undiscounted value, one per service (trapezoidal between model years).
 
 include("helpers.jl")
 using CairoMakie, GeoMakie, NaturalEarth

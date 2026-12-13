@@ -1,7 +1,4 @@
-# Choropleth of total wetland value normalized by national wetland area
-# (US$ yr⁻¹ km⁻²). Separates "high value because lots of wetland" from
-#
-# Produced separately for AD-based and RC-based totals.
+# Map of total wetland value per km2 of national wetland area, for the avoided-damage and the replacement-cost totals.
 
 include("helpers.jl")
 using CairoMakie, GeoMakie, NaturalEarth

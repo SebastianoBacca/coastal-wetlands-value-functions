@@ -1,25 +1,6 @@
-# SI figure: 3x3 small multiples of global annual service value 2020-2100,
-# with each service shown as a central line and its own methodological
-# uncertainty band.
-#
-#   columns = emissions pathway        (SSP1-2.6, SSP2-4.5, SSP5-8.5)
-#   rows    = wetland accommodation    (high / medium / low, top to bottom)
-#
-# Within each cell the three services are drawn on three stacked sub-axes,
-# because their magnitudes differ by more than an order of magnitude:
-#
-#   tier 1  avoided damage + recreation   (largest, and the widest bands)
-#   tier 2  blue carbon                   (near flat)
-#   tier 3  replacement cost              (a capital stock, kept separate)
-#
-# Bands are the service-specific ranges reported in table 1 of the manuscript:
-# attenuation rate for AD and RC, sequestration rate at the central SCC for
-# blue carbon, and the empirical transfer envelope for recreation.
-#
-# This figure was previously produced in visualisations.ipynb. That version
-# used an unrelated red/orange/green palette and took blue carbon from the
-# legacy `blue_carbon_benefit` field, which is the low-SCC series rather than
-# the central one. Both are corrected here.
+# 3x3 panels of annual value 2020-2100 with the service-specific uncertainty bands: rows are accommodation
+# scenarios, columns pathways. Each cell has three stacked sub-axes because the magnitudes differ
+# (avoided damage and recreation, blue carbon, replacement cost).
 
 include("helpers.jl")
 using CairoMakie
@@ -54,10 +35,7 @@ let
         return yrs, to_billion.(vals)
     end
 
-    # Layout: column 1 carries a single shared y label, columns 2-4 the cells,
-    # column 5 the accommodation strips. Row 1 holds the pathway strips, rows
-    # 2-4 the cells, row 5 the x label, row 6 the legend. Tick labels appear
-    # only on the outer edge of the grid, so they cannot collide.
+    # Layout: shared y label in column 1, cells in columns 2-4, accommodation strips in column 5.
     fig = Figure(size = (1500, 1300))
 
     for (j, p) in enumerate(pathways)

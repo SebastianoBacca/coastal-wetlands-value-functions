@@ -1,10 +1,4 @@
-# §3.3 — Decompose 2100 global-value uncertainty across three axes:
-#   (1) emissions pathway        (varying RCP, others fixed at central)
-#   (2) accommodation policy     (varying wetland_scenario, others fixed)
-#   (3) methodological           (low vs high column at central scenario)
-#
-# This is the diagnostic that makes the "accommodation dominates emissions"
-# claim directly visible: spread_accom > spread_emis per service.
+# Spread of 2100 global value per service across pathways, accommodation scenarios and the service-specific bounds.
 
 include("helpers.jl")
 using CairoMakie

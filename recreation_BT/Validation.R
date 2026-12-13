@@ -37,9 +37,7 @@ b <- coef(lm(primary_formula, data = analysis))
 stopifnot(isTRUE(all.equal(unname(b[1:3]), coefficients$value[1:3], tolerance = 1e-8)))
 
 
-# 1. Leave-one-continent-out 
-# A continent is the honest fold for benefit transfer, because DIVA applies the function to coasts where no study in the corpus was ever conducted. 
-# Holding out single records would let studies predict themselves.
+# 1. Leave-one-continent-out
 
 validate <- function(label, fit) {
   predicted <- rep(NA_real_, nrow(analysis))
@@ -61,8 +59,7 @@ validate <- function(label, fit) {
     calibration_r_squared = cor(observed, predicted)^2))
 }
 
-# Fixing the income elasticity is a restriction, not a reparameterisation, so it is imposed as an offset and validated on the same folds. 
-#0.74 is the WTP literature value, the free estimate stays primary.
+# Income elasticity fixed as an offset and validated on the same folds (0.74: Drupp et al. 2025).
 fit_fixed_income <- function(data, eta) {
   lm(as.formula(sprintf(
     "ln_value_per_km2 ~ ln_pop_50km + expenditure_basis + offset(%.8f * ln_gdp_pc)", eta)),
@@ -75,6 +72,25 @@ cv_income_lit <- validate("Income elasticity fixed at 0.74", function(d) fit_fix
 
 validation <- rbind(cv_primary$summary, cv_income_0$summary, cv_income_lit$summary)
 
+# The same restricted functions fitted on the full sample and applied to the DIVA units,
+# to show how much the global 2020 total depends on the income elasticity.
+income_refit <- function(label, fit, eta = NA) {
+  cf <- coef(fit)
+  elasticity <- if (is.na(eta)) unname(cf["ln_gdp_pc"]) else eta
+  value <- exp(cf["(Intercept)"] + cf["ln_pop_50km"] * log1p(diva$pop_50km) +
+                 elasticity * log(diva$gdp_pc))
+  data.frame(model = label,
+             intercept = unname(cf["(Intercept)"]),
+             elasticity_population = unname(cf["ln_pop_50km"]),
+             elasticity_gdp_per_capita = elasticity,
+             expenditure_adjustment_training_only = unname(cf["expenditure_basis"]),
+             global_total_2020_billion = sum(value * diva$wetland_km2) / 1e9)
+}
+income_refits <- rbind(
+  income_refit("Estimated income elasticity", lm(primary_formula, analysis)),
+  income_refit("Income elasticity fixed at 0", fit_fixed_income(analysis, 0), 0),
+  income_refit("Income elasticity fixed at 0.74", fit_fixed_income(analysis, 0.74), 0.74))
+
 validation_predictions <- data.frame(
   record_id = analysis$record_id,
   study_id = analysis$study_id,
@@ -84,8 +100,7 @@ validation_predictions <- data.frame(
   error = cv_primary$error)
 
 
-# 2. Transfer-error intervals
-# Empirical quantiles of the held out errors, so the interval carries real continent to continent transfer error rather than in-sample residual spread.
+# 2. Transfer-error intervals (empirical quantiles of the held-out errors)
 
 probs <- c(0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)
 error_intervals <- data.frame(
@@ -98,7 +113,7 @@ upper_factor <- error_intervals$multiply_prediction_by[error_intervals$quantile 
 predictions$value_per_km2_lower80 <- predictions$value_per_km2_yr * lower_factor
 predictions$value_per_km2_upper80 <- predictions$value_per_km2_yr * upper_factor
 
-# Summing per-unit bounds assumes every unit errs the same way at once, so the summed bounds are an envelope, not a confidence interval for the global total.
+# Summed per-unit bounds are an envelope, not a confidence interval.
 predictions <- predictions[, c("fpid", "longitude", "latitude", "pop_50km", "gdp_pc",
                                "saltmarshes_area", "mangroves_area", "wetland_km2",
                                "value_per_km2_yr", "total_recreation_value_yr",
@@ -106,9 +121,7 @@ predictions <- predictions[, c("fpid", "longitude", "latitude", "pop_50km", "gdp
                                "predictable", "in_support")]
 
 
-# 3. Stress test
-# Push every DIVA unit far outside its scenario range. GDP per capita stays strictly positive because log(GDPpc) is undefined at zero
-#wetland area may be zero, and total benefit must then be exactly zero while value per km2 stays finite.
+# 3. Stress test: every DIVA unit far outside its scenario range
 
 market_factors <- c(0.01, 0.1, 0.2, 0.5, 1, 2, 5, 6, 10)
 area_factors   <- c(0, 0.01, 0.1, 0.2, 0.5, 1, 2, 5, 6, 10)
@@ -155,6 +168,7 @@ extreme_scenarios <- stress_test[
 # 4. Tables, exports and figures
 
 write_table(validation, "table_S3_validation.csv")
+write_table(income_refits, "table_S3b_income_elasticity_refits.csv")
 write_table(error_intervals, "table_S5_transfer_intervals.csv")
 write_table(stress_test, "table_S7_full_stress_test.csv")
 write_table(extreme_scenarios, "table_S8_extreme_scenarios.csv")

@@ -1,14 +1,10 @@
-# Tests how the SSP2-4.5 medium-accommodation service composition changes
-# when the social cost of carbon (SCC) follows an illustrative 2% annual real
-# growth path. US$283 tCO2^-1 remains the central constant accounting
-# convention. The 2% path is a sensitivity, not a preferred SCC forecast.
-#
-# Prerequisite:
-#   julia --project=. 15_export_global_tables.jl
+# Service composition of the reference scenario for alternative levels and growth rates of the social
+# cost of carbon. Run 15_export_global_tables.jl first.
 
 using CSV, DataFrames
 
 const CENTRAL_SCC_2020 = 283.0
+const CENTRAL_GROWTH = 0.02   # must equal SCC_GROWTH in helpers.jl (checked below)
 const REF_SSP = "SSP2"
 const REF_RCP = 245
 const REF_WETLAND = "medium"
@@ -20,10 +16,12 @@ function trapezoid(years, values)
 end
 
 assumptions = [
-    (id = "constant_32", label = "US\$32 constant", scc_2020 = 32.0, growth = 0.0),
+    (id = "rising_283_2pct", label = "US\$283 rising 2% yr^-1 (central)", scc_2020 = 283.0, growth = 0.02),
     (id = "constant_283", label = "US\$283 constant", scc_2020 = 283.0, growth = 0.0),
-    (id = "rising_283_2pct", label = "US\$283 rising 2% yr^-1", scc_2020 = 283.0, growth = 0.02),
-    (id = "constant_874", label = "US\$874 constant", scc_2020 = 874.0, growth = 0.0),
+    (id = "rising_283_1pct", label = "US\$283 rising 1% yr^-1", scc_2020 = 283.0, growth = 0.01),
+    (id = "rising_283_3pct", label = "US\$283 rising 3% yr^-1", scc_2020 = 283.0, growth = 0.03),
+    (id = "rising_32_2pct", label = "US\$32 rising 2% yr^-1", scc_2020 = 32.0, growth = 0.02),
+    (id = "rising_874_2pct", label = "US\$874 rising 2% yr^-1", scc_2020 = 874.0, growth = 0.02),
 ]
 
 annual_path = joinpath(@__DIR__, "..", "..", "data", "outputs", "analysis", "global_annual.csv")
@@ -37,15 +35,16 @@ nrow(ref) == 17 || error("Expected 17 five-year model steps from 2020 to 2100")
 
 years = Float64.(ref.time)
 ad = Float64.(ref.expected_annual_damages_avoided_med)
-bc_at_283 = Float64.(ref.bc_scc_mean)
+bc_central = Float64.(ref.bc_scc_mean)
+# series at the constant 2020 price, recovered from the central rising series
+bc_at_283 = bc_central ./ (1 + CENTRAL_GROWTH) .^ (years .- 2020)
 recreation = Float64.(ref.ecotourism_benefit)
 
 rows = NamedTuple[]
 for a in assumptions
     scc_path = a.scc_2020 .* (1 + a.growth) .^ (years .- 2020)
     bc = bc_at_283 .* (scc_path ./ CENTRAL_SCC_2020)
-    crossover_index = findfirst(ad .>= bc)
-    crossover_index === nothing && error("No AD-blue-carbon crossover for $(a.id)")
+    crossover_index = findfirst(ad .>= bc)   # nothing: no crossover by 2100
 
     cumulative_ad = trapezoid(years, ad)
     cumulative_bc = trapezoid(years, bc)
@@ -61,7 +60,7 @@ for a in assumptions
         scc_2020_usd_per_tco2 = a.scc_2020,
         annual_real_growth_percent = 100 * a.growth,
         scc_2100_usd_per_tco2 = scc_path[end],
-        annual_crossover_first_model_step = Int(years[crossover_index]),
+        annual_crossover_first_model_step = crossover_index === nothing ? missing : Int(years[crossover_index]),
         cumulative_avoided_damage_usd = cumulative_ad,
         cumulative_blue_carbon_usd = cumulative_bc,
         cumulative_recreation_usd = cumulative_recreation,
@@ -74,10 +73,11 @@ end
 
 out = DataFrame(rows)
 rising = only(eachrow(filter(:assumption_id => ==("rising_283_2pct"), out)))
+@assert isapprox(rising.cumulative_blue_carbon_usd, trapezoid(years, bc_central); rtol = 1e-10)
 @assert rising.annual_crossover_first_model_step == 2075
-@assert isapprox(rising.cumulative_avoided_damage_usd, 11.1538208685682e12; rtol = 1e-10)
-@assert isapprox(rising.cumulative_blue_carbon_usd, 11.07160039946e12; rtol = 1e-10)
-@assert isapprox(rising.cumulative_recreation_usd, 1.64323374422821e12; rtol = 1e-10)
+@assert isapprox(rising.cumulative_avoided_damage_usd, 7.51255481580319e12; rtol = 1e-10)
+@assert isapprox(rising.cumulative_blue_carbon_usd, 7.46978861150484e12; rtol = 1e-10)
+@assert isapprox(rising.cumulative_recreation_usd, 1.09787945950912e12; rtol = 1e-10)
 
 output_path = joinpath(@__DIR__, "..", "..", "data", "outputs", "analysis", "scc_path_sensitivity.csv")
 CSV.write(output_path, out)

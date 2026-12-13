@@ -1,17 +1,5 @@
-# SI figure: 3x3 small multiples of total wetland benefit 2020-2100,
-# decomposed by service, under all nine combinations of accommodation and
-# emissions scenario.
-#
-#   rows = wetland accommodation: high / medium / low (top to bottom)
-#   cols = emissions: RCP1.26 / 2.45 / 5.85
-#   each panel: stacked area of three services (FP + BC + Rec)
-#
-# Produced separately for AD-based and RC-based totals.
-#
-# Aggregation is done row-by-row (explicit Dict accumulation) to avoid any
-# subtle DataFrames type-coercion issues with missing/NaN cells. The 5-year
-# series are linearly interpolated to annual resolution for visual smoothness;
-# this does not alter the underlying annual values.
+# 3x3 panels of annual value 2020-2100 by service: rows are accommodation scenarios, columns pathways.
+# Five-year values are interpolated to annual resolution for plotting only.
 
 include("helpers.jl")
 using CairoMakie
@@ -78,10 +66,7 @@ let
         ymax *= 1.05
         println("[$(fp.label) basis] panel ymax = $(round(ymax; digits = 2)) B US\$ yr⁻¹")
 
-        # Layout: column 1 carries a single shared y label, columns 2-4 the
-        # panels, column 5 the accommodation strips. Row 1 holds the pathway
-        # strips, rows 2-4 the panels, row 5 the x label, row 6 the legend.
-        # Tick labels appear only on the outer edge, so they cannot collide.
+        # Layout: shared y label in column 1, panels in columns 2-4, accommodation strips in column 5.
         fig = Figure(size = (1250, 950))
 
         for (j, rcp) in enumerate(rcps)
@@ -142,10 +127,6 @@ let
         Legend(fig[6, 1:5], elements, labels;
                orientation = :horizontal, framevisible = false, tellwidth = false)
 
-        # Figure title suppressed: the caption carries the row and column
-        # meaning, and the facet strips label them in the figure itself.
-        # Label(fig[0, 1:3],
-        #       fontsize = 11, color = :grey30)
 
         save(joinpath(outdir, "temporal_stacked_3x3_$(fp.key).pdf"), fig; px_per_unit = 3)
         println("Wrote results/temporal_stacked_3x3_$(fp.key).pdf")

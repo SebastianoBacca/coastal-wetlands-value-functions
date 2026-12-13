@@ -45,7 +45,7 @@ if (!all(needed_diva %in% names(diva))) stop("Unexpected DIVA data schema")
 if (anyDuplicated(training$record_id)) stop("record_id is not unique")
 if (anyDuplicated(diva$fpid)) stop("fpid is not unique")
 
-# ln_pop_50km is log1p(pop_50km), not log(pop_50km): many coastal units have no resident population within 50 km, and log(0) would drop them.
+# log1p: many coastal units have no population within 50 km.
 stopifnot(isTRUE(all.equal(training$ln_pop_50km, log1p(training$pop_50km))), isTRUE(all.equal(diva$ln_pop_50km, log1p(diva$pop_50km))))
 
 analysis <- training[training$in_analysis & training$preference_basis == "revealed", ]
@@ -77,8 +77,7 @@ audit <- data.frame(
 write.csv(audit, file.path(RESULTS, "01_data_audit.csv"), row.names = FALSE)
 
 
-# 2. Primary model
-# Standard errors are clustered on study: one study contributes several sites that share an author, an instrument and often a survey year.
+# 2. Primary model (standard errors clustered on study)
 
 cr2_table <- function(model, data, model_name) {
   test <- clubSandwich::coef_test(model, vcov = "CR2", cluster = data$study_id, test = "Satterthwaite")
@@ -92,7 +91,7 @@ primary_formula <- ln_value_per_km2 ~ ln_pop_50km + ln_gdp_pc + expenditure_basi
 primary_model <- lm(primary_formula, data = analysis)
 primary_coefficients <- cr2_table(primary_model, analysis, "Primary RP model")
 
-# Expenditure studies measure a different quantity, so they get their own intercept. This tests whether they also need their own slopes.
+# Do expenditure studies also need their own slopes?
 interaction_model <- lm(ln_value_per_km2 ~ (ln_pop_50km + ln_gdp_pc) * expenditure_basis, data = analysis)
 interaction_test <- clubSandwich::Wald_test(interaction_model,
   constraints = clubSandwich::constrain_zero(
@@ -101,7 +100,6 @@ interaction_test <- clubSandwich::Wald_test(interaction_model,
 
 
 # 3. Constant returns to wetland area
-# DIVA multiplies value per km2 by area, which is only valid if total value is proportional to area. Estimate that elasticity instead of assuming it.
 
 area_data <- analysis[is.finite(analysis$site_area_km2) & analysis$site_area_km2 > 0, ]
 area_model <- lm(ln_total_value ~ log(site_area_km2) + ln_pop_50km + ln_gdp_pc + expenditure_basis, data = area_data)
@@ -120,13 +118,11 @@ offset_model <- lm(ln_total_value ~ ln_pop_50km + ln_gdp_pc + expenditure_basis 
 
 
 # 4. Method-family sensitivity
-# Method effects are training controls, not DIVA drivers. What matters is whether coding them changes the population and income elasticities or only the level.
 
 method_model <- lm(ln_value_per_km2 ~ ln_pop_50km + ln_gdp_pc + method_family, data = analysis)
 
 
-# 5. Direct Cobb-Douglas estimator
-# Same functional form fitted in dollars rather than logs. A sensitivity check only: in levels the few largest sites carry almost all the leverage.
+# 5. Direct Cobb-Douglas estimator (sensitivity check)
 
 start <- coef(primary_model)
 direct_model <- nls(
@@ -148,8 +144,7 @@ direct_comparison <- data.frame(
                  sqrt(mean((direct_prediction - analysis$value_per_km2_yr)^2))))
 
 
-# 6. DIVA predictions
-# Predicted at expenditure_basis = 0, so b[4] drops out: DIVA needs the non-expenditure reference, not the training sample average.
+# 6. DIVA predictions at expenditure_basis = 0
 
 b <- coef(primary_model)
 diva$value_per_km2_yr <- exp(b[1] + b[2] * diva$ln_pop_50km + b[3] * diva$ln_gdp_pc)
@@ -229,7 +224,7 @@ ggsave(file.path(FIGURES, "figure_2_diva_value_map.png"), value_map,
        width = 9, height = 4.8, dpi = 300)
 ggsave(file.path(FIGURES, "figure_2_diva_value_map.pdf"), value_map, width = 9, height = 4.8)
 
-# Because the model is Cobb-Douglas, a scenario is just a product of growth factors and the response curve does not depend on the baseline.
+# Scenario response: a product of growth factors, independent of the baseline.
 scenario <- expand.grid(population_factor = seq(0.5, 2, length.out = 60), income_factor = c(1, 2, 4))
 scenario$value_factor <- scenario$population_factor^b[2] * scenario$income_factor^b[3]
 scenario_plot <- ggplot(scenario, aes(population_factor, value_factor,

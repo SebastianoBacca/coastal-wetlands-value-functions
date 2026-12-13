@@ -1,8 +1,5 @@
-# Runs every analysis script in one Julia process, then renames the outputs to
-# the filenames the manuscript and SI include.
-#
+# Runs every analysis script in one Julia process and renames the outputs to the names used in the paper.
 #   julia --project=. run_all.jl
-#
 
 const SCRIPTS = [
     "01_present_day_table.jl",
@@ -22,6 +19,12 @@ const SCRIPTS = [
     "15_export_global_tables.jl",
     "16_accommodation_decomposition.jl",
     "17_scc_path_sensitivity.jl",
+    "19_replacement_cost_annualised.jl",
+    "20_flood_benchmark.jl",
+    "18_recreation_income_sensitivity.jl",
+    "21_services_by_wetland_type.jl",
+    "22_sensitivity_table.jl",
+    "23_coast_protection_statistics.jl",
 ]
 
 # Script output rename

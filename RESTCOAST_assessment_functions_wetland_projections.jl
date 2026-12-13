@@ -36,11 +36,79 @@ end
 
 
 ## WETLAND LOSS/GAIN SCENARIOS
-"""
-    global_coastal_wetland_change!(model, timespan, time, rcp)
+#allocation of the global wetland change to the FP units
+#"uniform" (main analysis): every FP unit changes by the same factor
+#"density" (additional runs): gains only in FP units at or below the population density threshold of the wetland scenario
+#(5, 20 or 300 persons/km² in the 1-in-100-year floodplain), losses only in FP units above it; same global change as "uniform"
+const WETLAND_ALLOCATION = Ref("uniform")
+#population density [persons/km²] in the 1-in-100-year floodplain in 2020, by floodplain id (filled in the 2020 step of each run)
+const WETLAND_POPDENS_2020 = Dict{Int,Float64}()
 
-Applies Schuerch et al. (2018) BAU-low wetland loss to all FP units.
+"""
+    record_floodplain_population_density!(global_model)
+
+Stores the 2020 population density in the 1-in-100-year floodplain of all FP units
+(same definition as in my_initial_protection_table).
+"""
+function record_floodplain_population_density!(global_model)
+    empty!(WETLAND_POPDENS_2020)
+    for (_, country) in global_model.children
+        for (_, gadm1) in country.children
+            for (_, unit) in gadm1.children
+                for (_, lcm) in unit.children
+                    isa(lcm, LocalCoastalImpactModel) || continue
+                    lcm.data.type == "FP" || continue
+                    local_exposure = exposure(lcm, quantile(lcm.surge_model, 0.99))
+                    WETLAND_POPDENS_2020[Int(lcm.id)] = local_exposure[1] > 0 ? local_exposure[2][1] / local_exposure[1] : 0.0
+                end
+            end
+        end
+    end
+end
+
+"""
+    density_wetland_factors(global_model, factor, pop_scenario) → (factor_open, factor_blocked)
+
+Per-timestep wetland area multipliers for the "density" allocation.
+factor_open: FP units at or below the population density threshold (take the gains).
+factor_blocked: FP units above the threshold (take the losses).
+The global area still changes by `factor`.
+"""
+function density_wetland_factors(global_model, factor::Float64, pop_scenario::Int)
+    area_open = 0.0
+    area_blocked = 0.0
+    for (_, country) in global_model.children
+        for (_, gadm1) in country.children
+            for (_, unit) in gadm1.children
+                for (_, lcm) in unit.children
+                    isa(lcm, LocalCoastalImpactModel) || continue
+                    lcm.data.type == "FP" || continue
+                    if WETLAND_POPDENS_2020[Int(lcm.id)] <= pop_scenario
+                        area_open += lcm.data.wetlands_area
+                    else
+                        area_blocked += lcm.data.wetlands_area
+                    end
+                end
+            end
+        end
+    end
+    change = (factor - 1.0) * (area_open + area_blocked) #global area change of the timestep [km²]
+    if change > 0.0
+        area_open > 0.0 || error("Schuerch 2018: no wetlands at or below $pop_scenario persons/km² to take the gain")
+        return (1.0 + change / area_open, 1.0)
+    elseif change < 0.0
+        area_blocked + change > 0.0 || error("Schuerch 2018: wetlands above $pop_scenario persons/km² cannot take the loss")
+        return (1.0, 1.0 + change / area_blocked)
+    end
+    return (1.0, 1.0)
+end
+
+"""
+    global_coastal_wetland_change!(model, timespan, time, rcp, pop_scenario)
+
+Applies the Schuerch et al. (2018) global wetland change to the FP units.
 SM/MG proportions preserved; total area scaled by per-timestep factor.
+Allocation to the FP units according to WETLAND_ALLOCATION ("uniform" or "density").
 Updates: saltmarshes_area, mangroves_area, wetlands_area,
          wetlands_change, wetlands_actual_loss.
 """
@@ -48,7 +116,9 @@ function global_coastal_wetland_change!(global_model, timespan::Int, time::Int, 
     time == 2020 && return
 
     factor = schuerch_wetland_factor(rcp, timespan, pop_scenario)
-    @info ("Schuerch 2018 — time=$time rcp=$rcp pop_scenario=$pop_scenario factor=$(round(factor, digits=5))")
+    density_allocation = WETLAND_ALLOCATION[] == "density"
+    factor_open, factor_blocked = density_allocation ? density_wetland_factors(global_model, factor, pop_scenario) : (factor, factor)
+    @info ("Schuerch 2018 — time=$time rcp=$rcp pop_scenario=$pop_scenario factor=$(round(factor, digits=5)) allocation=$(WETLAND_ALLOCATION[]) factor_open=$(round(factor_open, digits=5)) factor_blocked=$(round(factor_blocked, digits=5))")
 
     for (_, country) in global_model.children
         for (_, gadm1) in country.children
@@ -57,9 +127,11 @@ function global_coastal_wetland_change!(global_model, timespan::Int, time::Int, 
                     isa(lcm, LocalCoastalImpactModel) || continue
                     lcm.data.type == "FP" || continue
                     lcm.data.wetlands_area > 0.0 || continue
+                    #density allocation: FP units above the population density threshold take the losses, the others the gains
+                    lcm_factor = (density_allocation && WETLAND_POPDENS_2020[Int(lcm.id)] > pop_scenario) ? factor_blocked : factor_open
                     prev = lcm.data.wetlands_area
-                    lcm.data.saltmarshes_area = max(0.0, lcm.data.saltmarshes_area * factor)
-                    lcm.data.mangroves_area = max(0.0, lcm.data.mangroves_area * factor)
+                    lcm.data.saltmarshes_area = max(0.0, lcm.data.saltmarshes_area * lcm_factor)
+                    lcm.data.mangroves_area = max(0.0, lcm.data.mangroves_area * lcm_factor)
                     lcm.data.wetlands_area = lcm.data.saltmarshes_area + lcm.data.mangroves_area
                     lcm.data.wetlands_width = profile_width(lcm.data.wetlands_area, lcm.data.coast_length)
                     lcm.data.wetlands_change = lcm.data.wetlands_area - prev

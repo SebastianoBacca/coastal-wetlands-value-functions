@@ -1,11 +1,5 @@
-# Convert selected monetary columns from constant 2011 international
-# dollars at PPP to constant 2020 international dollars at PPP.
-#
-# Robust country-neutral fallback order:
-#   1. Exact country conversion factors
-#   2. Linear interpolation/extrapolation of that country's factors
-#   3. Average conversion factors for countries in the same UN subregion
-#   4. Keep NA if no defensible conversion is available
+# Converts monetary columns from constant 2011 to constant 2020 international dollars (PPP).
+# Fallback order: country factors, interpolation of the country's factors, UN subregion mean, NA.
 
 library(GDPuc)
 library(readr)
@@ -20,13 +14,19 @@ script_dir <- function() {
 }
 data_dir <- file.path(script_dir(), "..", "data", "model_output")
 
-input_path <- file.path(data_dir, "country.csv")
+#File to convert, without ".csv" (default: country). Examples: country_additional, country_density, floodplain.
+#The converted file gets "_2020PPP" after "country", "country_additional" or "floodplain".
+args <- commandArgs(trailingOnly = TRUE)
+input_name <- if (length(args) > 0) args[1] else "country"
+output_name <- sub("^(country_additional|country|floodplain)", "\\1_2020PPP", input_name)
 
-output_path <- file.path(data_dir, "country_2020PPP.csv")
+input_path <- file.path(data_dir, paste0(input_name, ".csv"))
 
-log_path <- file.path(data_dir, "country_ppp_log.csv")
+output_path <- file.path(data_dir, paste0(output_name, ".csv"))
 
-unresolved_path <- file.path(data_dir, "country_ppp_unresolved.csv")
+log_path <- file.path(data_dir, paste0(input_name, "_ppp_log.csv"))
+
+unresolved_path <- file.path(data_dir, paste0(input_name, "_ppp_unresolved.csv"))
 
 unit_in <- "constant 2011 Int$PPP"
 unit_out <- "constant 2020 Int$PPP"
@@ -58,6 +58,9 @@ money_cols <- c(
   "expected_annual_damages_avoided_high",
   "expected_annual_damages_avoided_low",
   "expected_annual_damages_avoided_med",
+  "mangrove_expected_annual_damages_avoided_med",
+  "saltmarsh_expected_annual_damages_avoided_med",
+  "protected_expected_annual_damages_avoided_med",
   "migration_cost", "migration_cost_high",
   "migration_cost_low", "migration_cost_med"
 )

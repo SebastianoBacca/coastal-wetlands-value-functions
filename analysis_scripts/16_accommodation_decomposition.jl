@@ -1,8 +1,5 @@
-# Decomposes the cumulative gain from moving from low to high accommodation
-# into (i) additional wetland area retained through time and (ii) the global
-# scenario-average gross service value associated with each retained unit.
-# The calculation uses the same main-text scenario filter and trapezoidal
-# integration as the manuscript tables.
+# Gain from high instead of low accommodation, split into the wetland area retained through time and
+# the gross value per retained unit.
 
 include("helpers.jl")
 using CairoMakie
@@ -13,9 +10,10 @@ function trapezoid(years, values)
     return sum(diff(years) .* (values[1:end-1] .+ values[2:end]) ./ 2)
 end
 
-let
-    df = filter_main_text(load_data("country_2020PPP.csv"))
-
+"""
+Gain from high instead of low accommodation by pathway, from a country-level model output.
+"""
+function decompose(df)
     keep = [:wetlands_area,
             :expected_annual_damages_avoided_med,
             :bc_scc_mean,
@@ -77,6 +75,11 @@ let
     reconstructed = out.extra_wetland_area_years_km2 .* out.gross_value_per_km2_year_usd
     all(isapprox.(reconstructed, out.total_gain_usd; rtol = 1e-12)) ||
         error("Area-value decomposition does not reconstruct total gains")
+    return out
+end
+
+let
+    out = decompose(filter_main_text(load_data("country_2020PPP.csv")))
 
     outdir = OUTPUT_DIR
     mkpath(outdir)
@@ -136,4 +139,27 @@ let
     save(joinpath(outdir, "accommodation_decomposition.pdf"), fig; px_per_unit = 3)
     println("Wrote results/accommodation_decomposition.csv")
     println("Wrote results/accommodation_decomposition.pdf")
+
+    # Same decomposition for the density-constrained allocation of the wetland
+    # change (additional runs): gains only in floodplains at or below the
+    # population density threshold of the scenario, losses only above it.
+    if isfile(joinpath(DATA_DIR, "country_2020PPP_density.csv"))
+        density = decompose(filter_main_text(load_data("country_2020PPP_density.csv")))
+        CSV.write(joinpath(outdir, "accommodation_decomposition_density.csv"), density)
+        comparison = DataFrame(
+            pathway = out.pathway,
+            gain_uniform_usd = out.total_gain_usd,
+            gain_density_usd = density.total_gain_usd,
+            area_uniform_ha_years = out.extra_wetland_area_years_ha,
+            area_density_ha_years = density.extra_wetland_area_years_ha,
+            intensity_uniform_usd_per_ha_year = out.gross_value_per_ha_year_usd,
+            intensity_density_usd_per_ha_year = density.gross_value_per_ha_year_usd,
+            avoided_damage_share_uniform_percent = out.avoided_damage_share_percent,
+            avoided_damage_share_density_percent = density.avoided_damage_share_percent,
+        )
+        CSV.write(joinpath(outdir, "allocation_comparison.csv"), comparison)
+        println("Wrote results/{accommodation_decomposition_density.csv,allocation_comparison.csv}")
+    else
+        println("Skipped the density-constrained allocation: country_2020PPP_density.csv not found")
+    end
 end

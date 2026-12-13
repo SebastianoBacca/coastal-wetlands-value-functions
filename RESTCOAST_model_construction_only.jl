@@ -5,17 +5,27 @@
 println("Constructing model: ")
 print("reading floodplain data ... ")
 @info "reading floodplain data"
-hspfs_floodplains = load_hsps_nc(Int32, Float32, "$(ENV["DIVA_DATA"])/project_data/RESTCOAST/nc/Global_hspfs_floodplains_DELTADTMv1p1_GHS_POP_E2015.nc")
+hspfs_floodplains = load_hsps_nc(Int32, Float32, "$(ENV["DIVA_DATA"])/project_data/RESTCOAST/hypsometric_profiles/Global_hspfs_floodplains_gadm1_DELTADTMv1p1_GHS_POP_E2015.nc")
 
 @info "reading segment data"
-hspfs_segments = load_hsps_nc(Int32, Float32, "$(ENV["DIVA_DATA"])/project_data/RESTCOAST/nc/Global_hspfs_segments_DELTADTMv1p1_GHS_POP_E2015.nc")
+hspfs_segments = load_hsps_nc(Int32, Float32, "$(ENV["DIVA_DATA"])/project_data/RESTCOAST/hypsometric_profiles/Global_hspfs_segments_gadm1_DELTADTMv1p1_GHS_POP_E2015.nc")
 
 # read data floodplains and segments (need especially lon,lat of both)
 @info "read floodplain metadata"
 #df_floodplain_data = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/RESTCOAST_dataset_wetlands_floodplains.csv"))
-df_floodplain_data = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/RESTCOAST_wet_floodplains_ramsar.csv"))
-df_segment_data = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/cls/Global_cls.csv"))
+#df_floodplain_data = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/RESTCOAST_wet_floodplains_ramsar.csv"))
+# coastal database of the floodplains with wetlands (written by RESTCOAST/build_coastal_database.jl) and the
+# coastline segments of the published segmentation
+df_floodplain_data = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/coastal_database_wetland_floodplains.csv"))
+df_segment_data = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/zenodo_segmentation/Global_cls_gadm1.csv"))
 rename!(df_segment_data, :length => :coast_length)
+
+# empty fields of the database. A floodplain without land cover has no attenuation coefficient: 0, as in the earlier
+# table. The sediment, tide and wave columns are stored in the model but not used by it: -9999 (no value).
+df_floodplain_data.attenuation_coefficient = coalesce.(df_floodplain_data.attenuation_coefficient, 0.0)
+for column in [:TSM, :mtidalrng, :pp1d_mean, :pp1d_p90, :pp1d_p95, :swh_mean, :swh_p90, :swh_p95]
+  df_floodplain_data[!, column] = coalesce.(df_floodplain_data[!, column], -9999.0)
+end
 
 # technical stuff
 df_floodplain_data = filter(:longitude => x -> !(x == "NA"), df_floodplain_data)
@@ -72,10 +82,10 @@ print("Constructing level layers ... ")
 fp_gadm1 = Dict(df_floodplain_data.fpid .=> collect(zip(df_floodplain_data.id_gadm1, df_floodplain_data.longitude, df_floodplain_data.latitude, df_floodplain_data.coast_length, df_floodplain_data.saltmarshes_area, df_floodplain_data.mangroves_area, df_floodplain_data.protection_level, df_floodplain_data.TSM, df_floodplain_data.deltaid, df_floodplain_data.mtidalrng, df_floodplain_data.pp1d_mean, df_floodplain_data.pp1d_p90, df_floodplain_data.pp1d_p95, df_floodplain_data.swh_mean, df_floodplain_data.swh_p90, df_floodplain_data.swh_p95, df_floodplain_data.attenuation_coefficient, df_floodplain_data.ramsar_area_km2)))
 cls_gadm1 = Dict(df_segment_data.clsid .=> collect(zip(df_segment_data.id_gadm1, df_segment_data.longitude, df_segment_data.latitude, df_segment_data.coast_length)))
 
-fp_local_gdpc_df = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/floodplain_localgdpc.csv"))
+fp_local_gdpc_df = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/local_gdpc/floodplain_gadm1_localgdpc.csv"))
 fp_local_gdpc = Dict(fp_local_gdpc_df.fpid .=> fp_local_gdpc_df.local_gdpc)
 
-cls_local_gdpc_df = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/segment_localgdpc.csv"))
+cls_local_gdpc_df = DataFrame(CSV.File("$(ENV["DIVA_DATA"])/project_data/RESTCOAST/csv/local_gdpc/segment_gadm1_localgdpc.csv"))
 cls_local_gdpc = Dict(cls_local_gdpc_df.clsid .=> cls_local_gdpc_df.local_gdpc)
 
 gadm1_fp_model = Dict{Int32,ComposedImpactModel{Int32,Int32,RESTCOASTData,ComposedImpactModel{Int32,Int32,RESTCOASTData,LocalCoastalImpactModel}}}()
